@@ -18,6 +18,7 @@ import os
 import datetime
 from groq import Groq
 from dotenv import load_dotenv
+from tavily import TavilyClient
 
 import config
 
@@ -27,6 +28,8 @@ load_dotenv()
 # Groq() reads GROQ_API_KEY from the environment — never pass a key here.
 _client = Groq()
 
+# Tavily client for real web search. Reads TAVILY_API_KEY from the environment.
+tavily = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
 
 # ---------------------------------------------------------------------------
 # TOOL 1 — research
@@ -56,26 +59,60 @@ research_schema = {
 
 def research(topic: str) -> str:
     """
-    Return notes about `topic`.
-
-    STARTER VERSION: asks the model to summarise what it knows. This works, but it
-    can be out of date and it cannot see today's news.
-
-    TODO (required): make this return REAL, useful notes. Options:
-      - use one of Groq's browser/search-enabled models or its built-in web search, or
-      - call a search API you like (Tavily, Brave, SerpAPI, ...) and summarise the results.
-    Keep the output to a few tight paragraphs.
+    Search the web using Tavily, then have Groq turn the raw results into
+    tight, factual notes. This replaces the starter version (which only
+    asked the model to summarise what it already knew) with real, current
+    information pulled from the web.
     """
-    prompt = (
-        f"Write concise, factual research notes about: {topic}.\n"
-        "Use short paragraphs or bullets. No preamble, just the notes."
+    search_result = tavily.search(
+        query=topic,
+        search_depth="advanced",
+        max_results=5,
+        include_answer=True,
     )
-    resp = _client.chat.completions.create(
+
+    # Tavily's own synthesized answer, if it produced one.
+    answer = search_result.get("answer", "")
+
+    # Individual source snippets, so Groq has enough raw material to work from.
+    context = ""
+    for result in search_result.get("results", []):
+        context += f"""
+Title: {result.get('title', '')}
+URL: {result.get('url', '')}
+Content:
+{result.get('content', '')}
+
+"""
+
+    prompt = f"""
+You are an expert research assistant.
+
+Write concise, factual research notes.
+
+Topic:
+{topic}
+
+AI Answer:
+{answer}
+
+Search Results:
+{context}
+
+Requirements:
+- Use bullet points.
+- Keep the notes short.
+- Include only factual information.
+- Do not invent information.
+"""
+
+    response = _client.chat.completions.create(
         model=config.MODEL,
         max_tokens=config.MAX_TOKENS,
         messages=[{"role": "user", "content": prompt}],
     )
-    return resp.choices[0].message.content
+
+    return response.choices[0].message.content
 
 
 # ---------------------------------------------------------------------------
@@ -131,14 +168,21 @@ send_email_schema = {
         "name": "send_email",
         "description": (
             "Send an email summary to a recipient. "
-            "Use this as the final step once the notes are ready."
+            "Use this as the final step once the notes are ready. "
+            "Write a clean, readable summary in the body — do not paste raw notes."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "to": {"type": "string", "description": "Recipient email address."},
                 "subject": {"type": "string", "description": "Email subject line."},
-                "body": {"type": "string", "description": "The full email body."},
+                "body": {
+                    "type": "string",
+                    "description": (
+                        "The full email body, written as a clean, readable summary "
+                        "(short paragraphs or bullets) — not a dump of raw research notes."
+                    ),
+                },
             },
             "required": ["to", "subject", "body"],
         },
@@ -148,12 +192,14 @@ send_email_schema = {
 
 def send_email(to: str, subject: str, body: str) -> str:
     """
-    STARTER VERSION: DRY RUN. It does not send anything — it just prints what it
-    WOULD send. That's on purpose: nobody spams a real inbox while building.
+    DRY RUN. It does not send anything — it just prints what it WOULD send.
+    That's on purpose: nobody spams a real inbox while building. This tool is
+    NOT in AUTO_APPROVE (see config.py), so the human approval gate always
+    fires before it "runs".
 
-    TODO (stretch): wire up a real send only if you want to. Safer options than
-    raw SMTP: a Gmail MCP connector, or a transactional email API. Whatever you use,
-    keep this tool behind the human approval gate.
+    Stretch goal (optional): wire up a real send only if you want to. Safer
+    options than raw SMTP: a Gmail MCP connector, or a transactional email
+    API. Whatever you use, keep this tool behind the human approval gate.
     """
     when = datetime.datetime.now().strftime("%H:%M:%S")
     print("\n----- DRY-RUN EMAIL -------------------------------")

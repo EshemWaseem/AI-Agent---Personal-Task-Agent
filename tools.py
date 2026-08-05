@@ -19,7 +19,8 @@ import datetime
 from groq import Groq
 from dotenv import load_dotenv
 from tavily import TavilyClient
-
+import smtplib
+from email.mime.text import MIMEText
 import config
 
 load_dotenv()
@@ -190,26 +191,54 @@ send_email_schema = {
 }
 
 
+# def send_email(to: str, subject: str, body: str) -> str:
+#     """
+#     DRY RUN. It does not send anything — it just prints what it WOULD send.
+#     That's on purpose: nobody spams a real inbox while building. This tool is
+#     NOT in AUTO_APPROVE (see config.py), so the human approval gate always
+#     fires before it "runs".
+
+#     Stretch goal (optional): wire up a real send only if you want to. Safer
+#     options than raw SMTP: a Gmail MCP connector, or a transactional email
+#     API. Whatever you use, keep this tool behind the human approval gate.
+#     """
+#     when = datetime.datetime.now().strftime("%H:%M:%S")
+#     print("\n----- DRY-RUN EMAIL -------------------------------")
+#     print(f"time:    {when}")
+#     print(f"to:      {to}")
+#     print(f"subject: {subject}")
+#     print("body:")
+#     print(body)
+#     print("---------------------------------------------------\n")
+#     return f"(dry-run) email to {to} prepared but not actually sent"
+
+
 def send_email(to: str, subject: str, body: str) -> str:
     """
-    DRY RUN. It does not send anything — it just prints what it WOULD send.
-    That's on purpose: nobody spams a real inbox while building. This tool is
-    NOT in AUTO_APPROVE (see config.py), so the human approval gate always
-    fires before it "runs".
-
-    Stretch goal (optional): wire up a real send only if you want to. Safer
-    options than raw SMTP: a Gmail MCP connector, or a transactional email
-    API. Whatever you use, keep this tool behind the human approval gate.
+    Send a real email using Gmail SMTP.
     """
-    when = datetime.datetime.now().strftime("%H:%M:%S")
-    print("\n----- DRY-RUN EMAIL -------------------------------")
-    print(f"time:    {when}")
-    print(f"to:      {to}")
-    print(f"subject: {subject}")
-    print("body:")
-    print(body)
-    print("---------------------------------------------------\n")
-    return f"(dry-run) email to {to} prepared but not actually sent"
+
+    sender = os.getenv("EMAIL_ADDRESS")
+    password = os.getenv("EMAIL_PASSWORD")
+
+    if not sender or not password:
+        return "EMAIL_ADDRESS or EMAIL_PASSWORD not found in .env"
+
+    msg = MIMEText(body)
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to
+
+    try:
+        with smtplib.SMTP("smtp.gmail.com", 587) as server:
+            server.starttls()
+            server.login(sender, password)
+            server.send_message(msg)
+
+        return f"Email sent successfully to {to}"
+
+    except Exception as e:
+        return f"Failed to send email: {e}"
 
 
 # ---------------------------------------------------------------------------
